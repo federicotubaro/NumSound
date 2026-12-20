@@ -198,9 +198,51 @@ std::string calcolaNotaTemperata(double freq) {
 Color calcolaColoreDaFrequenza(double freq, unsigned char alpha = 255) {
     if (freq <= 0.0) return GRAY;
     double semitoniDaDo1 = 12.0 * (std::log(freq / 64.0) / std::log(2.0));
-    double posOttava = std::fmod((std::fmod(semitoniDaDo1, 12.0) + 12.0), 12.0) / 12.0;
 
-    float hue = (float)std::fmod(0.36 + posOttava * 1.12, 1.0) * 360.0f;
+    double f = freq;
+    while (f < 353.0) f *= 2.0;
+    while (f >= 706.0) f /= 2.0;
+
+    int indiceNota = (int)std::lround(12.0 * (std::log(f / 432.0) / std::log(2.0)));
+    indiceNota = ((indiceNota % 12) + 12) % 12;
+
+    if (indiceNota == 9) {
+        Color c = {105, 0, 0, alpha};
+        return c;
+    }
+    if (indiceNota == 11) {
+        Color c = {255, 36, 0, alpha};
+        return c;
+    }
+
+    const double fLuceHz = f * 1099511627776.0;
+    const double lambdaNm = (299792458.0 / fLuceHz) * 1e9;
+
+    double r = 0.0, g = 0.0, b = 0.0;
+    if      (lambdaNm >= 380.0 && lambdaNm < 440.0) { r = -(lambdaNm - 440.0) / 60.0; b = 1.0; }
+    else if (lambdaNm >= 440.0 && lambdaNm < 490.0) { g = (lambdaNm - 440.0) / 50.0;  b = 1.0; }
+    else if (lambdaNm >= 490.0 && lambdaNm < 510.0) { g = 1.0; b = -(lambdaNm - 510.0) / 20.0; }
+    else if (lambdaNm >= 510.0 && lambdaNm < 580.0) { r = (lambdaNm - 510.0) / 70.0;  g = 1.0; }
+    else if (lambdaNm >= 580.0 && lambdaNm < 645.0) { r = 1.0; g = -(lambdaNm - 645.0) / 65.0; }
+    else if (lambdaNm >= 645.0 && lambdaNm <= 780.0) { r = 1.0; }
+
+    auto corr = [](double c) { return (c == 0.0) ? 0.0 : std::pow(c, 0.8); };
+    r = corr(r); g = corr(g); b = corr(b);
+
+    double maxV = std::max({r, g, b});
+    double minV = std::min({r, g, b});
+    double delta = maxV - minV;
+    float hue = 0.0f;
+    if (delta > 0.0) {
+        double h = 0.0;
+        if (maxV == r) h = std::fmod((g - b) / delta, 6.0);
+        else if (maxV == g) h = (b - r) / delta + 2.0;
+        else h = (r - g) / delta + 4.0;
+        h *= 60.0;
+        if (h < 0.0) h += 360.0;
+        hue = (float)h;
+    }
+
     double ottava = semitoniDaDo1 / 12.0;
     float brightness = (float)std::max(0.35, std::min(1.0, 0.45 + ottava * 0.16));
     float saturation = (float)std::max(0.45, std::min(0.95, 0.95 - std::max(0.0, ottava - 2.5) * 0.18));
@@ -386,6 +428,7 @@ void audioCallback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uin
         }
     }
 }
+
 // --- GESTIONE MIDI NATIVA (WINDOWS E MACOS) ---
 void processMidiBytes(unsigned char status, unsigned char data1, unsigned char data2) {
     unsigned char cmd = status & 0xF0;
@@ -611,7 +654,7 @@ int main() {
             voices.at(1).gate = false;
         }
     };
-    
+
     while (!WindowShouldClose()) {
         float dt = GetFrameTime();
         if (msgErroreTimer > 0.0f) msgErroreTimer -= dt;
@@ -679,7 +722,6 @@ int main() {
             avviaOAggiorna(txtSequenza, txtFondamentale, msgErrore, msgErroreTimer, true);
         }
 
-        // Aggiornamento live di sequenza e frequenze anche in silenzio
         {
             std::string pulitaLive;
             for (char c : txtSequenza) {
@@ -715,6 +757,7 @@ int main() {
 
         BeginDrawing();
         ClearBackground(BLACK);
+
         // --- 1. OSCILLOSCOPIO ---
         for (int i = 1; i < 16; i++) {
             int x = (int)std::round((i / 16.0) * w);
@@ -738,7 +781,6 @@ int main() {
         int displaySamples = std::min(BUFFER_SAMPLES - periodoAttuale - 10, std::max(100, periodoAttuale * 2));
         int startIdx = BUFFER_SAMPLES - displaySamples;
 
-
         VecInt cifre;
         VecDouble freqs;
         {
@@ -746,9 +788,7 @@ int main() {
             cifre = cifreAttive;
             freqs = frequenzeAttive;
         }
-        
-        //Legge frequenza ed envelope di entrambe le voci e disegna le onde singole di entrambe:
-        
+
         double vBase[2] = {baseFreq, baseFreq};
         double vEnv[2] = {0.0, 0.0};
         bool vUsed[2] = {true, false};
@@ -761,25 +801,21 @@ int main() {
             }
         }
 
-        // Usa la frequenza della Voce 1 se attiva, altrimenti Voce 2, per calcolare il periodo del trigger
         double triggerFreq = (*(vEnv + 0) > 0.001) ? *(vBase + 0) : ((*(vEnv + 1) > 0.001) ? *(vBase + 1) : baseFreq);
         periodoAttuale = (int)std::round(SAMPLE_RATE / std::max(1.0, triggerFreq));
         displaySamples = std::min(BUFFER_SAMPLES - periodoAttuale * 2 - 10, std::max(100, periodoAttuale * 2));
         startIdx = BUFFER_SAMPLES - displaySamples;
 
         if (triggerAttivo.load() && isPlaying.load()) {
-            // Cerca il primo attraversamento dello zero in salita con isteresi (Schmitt Trigger)
-            // partendo da una finestra fissa prima della fine del buffer
             int searchEnd = BUFFER_SAMPLES - displaySamples;
             int searchStart = std::max(1, searchEnd - periodoAttuale * 2);
 
-            // Calcola il picco nella finestra per adattare la soglia di isteresi al volume attuale
             double peakLocal = 0.0;
             for (int i = searchStart; i < searchEnd; i++) {
                 peakLocal = std::max(peakLocal, std::abs(localSnapshot.at(i)));
             }
 
-            double armThreshold = -peakLocal * 0.25; // Deve scendere sotto -25% prima di armare il trigger
+            double armThreshold = -peakLocal * 0.25;
             bool armed = false;
             int foundIdx = -1;
 
@@ -790,18 +826,12 @@ int main() {
                     armed = true;
                 } else if (armed && sPrev < 0.0 && sCurr >= 0.0) {
                     foundIdx = i;
-                    break; // Prende sempre il PRIMO attraversamento valido, senza saltare tra i picchi!
+                    break;
                 }
             }
 
             if (foundIdx != -1) {
-                // Interpolazione sub-campione per eliminare anche il micro-tremolio di 1 pixel
-                double s0 = localSnapshot.at(foundIdx - 1);
-                double s1 = localSnapshot.at(foundIdx);
-                double frac = (s1 - s0 > 1e-9) ? (-s0 / (s1 - s0)) : 0.0;
                 startIdx = foundIdx;
-                // Nota: frac può essere usato se vuoi ancora più precisione, ma già foundIdx elimina il salto di ciclo
-                (void)frac;
             }
         }
 
@@ -809,9 +839,6 @@ int main() {
             int numOsci = (int)cifre.size();
             bool playingNow = isPlaying.load();
 
-            // Determina quali voci mostrare:
-            // - Se suona: mostra le voci attive (env > 0)
-            // - Se in silenzio: mostra le ultime voci usate (Voce 1 sempre, Voce 2 se ha suonato almeno una volta)
             std::vector<bool> showVoice = {true, false};
             if (playingNow) {
                 showVoice.at(0) = (*(vEnv + 0) > 0.001);
@@ -824,7 +851,8 @@ int main() {
 
             int numVociVis = (showVoice.at(0) ? 1 : 0) + (showVoice.at(1) ? 1 : 0);
 
-            double scalaAmp = (0.65 / std::sqrt((double)numOsci * (numVociVis > 1 ? 1.5 : 1.0))) * (altezzaOnda * 0.42);
+            // Ampiezza grafica raddoppiata (x2.0) senza modificare il volume audio
+            double scalaAmp = (0.65 / ((double)numOsci * (numVociVis > 1 ? 1.25 : 1.0))) * (altezzaOnda * 0.3333);
             int tipo = formaOnda.load();
             double sfas = sfasamentoNorm.load();
 
@@ -834,8 +862,6 @@ int main() {
                 double envVal = *(vEnv + v);
                 double fFond = *(vBase + v);
 
-                // In silenzio: traccia fantasma sottile e sbiadita (0.7px, alpha 45)
-                // Durante il suono: si accende e si ispessisce seguendo l'inviluppo
                 float spessoreOnda = playingNow ? (0.7f + (float)(0.8 * envVal)) : 0.7f;
                 unsigned char alphaOnda = playingNow ? (unsigned char)std::round(45.0 + 95.0 * envVal) : 45;
 
@@ -860,8 +886,6 @@ int main() {
                 }
             }
         }
-		//Fine lettura e disegno onde singole
-		
 
         Color coloreSomma = WHITE;
         if (!freqs.empty()) {
@@ -880,11 +904,12 @@ int main() {
         }
 
         if (isPlaying.load()) {
-            Vector2 prevSum = {0, (float)(midY - localSnapshot.at(startIdx) * (altezzaOnda * 0.42))};
+            double sommaScale = altezzaOnda * 0.45;
+            Vector2 prevSum = {0, (float)(midY - localSnapshot.at(startIdx) * sommaScale)};
             for (int i = 1; i < displaySamples; i++) {
                 Vector2 pt = {
                     (float)((i / (double)(displaySamples - 1)) * w),
-                    (float)(midY - localSnapshot.at(startIdx + i) * (altezzaOnda * 0.42))
+                    (float)(midY - localSnapshot.at(startIdx + i) * sommaScale)
                 };
                 DrawLineEx(prevSum, pt, 6.0f, coloreSomma);
                 prevSum = pt;
@@ -898,10 +923,9 @@ int main() {
 
         int margineX = 75;
         int areaUtileX = w - (margineX * 2);
-		int zeroY = topSpettro + (altezzaSpettro - 18) / 2;
-		int maxBarHalfH = ((altezzaSpettro - 18) / 2) - 34;
+        int zeroY = topSpettro + (altezzaSpettro - 18) / 2;
+        int maxBarHalfH = ((altezzaSpettro - 18) / 2) - 34;
 
-        // Linea mediana dello Zero e linea tratteggiata del Centro Stereo
         DrawLine(margineX - 25, zeroY, w - margineX + 25, zeroY, Color{85, 108, 132, 255});
         for (int y = topSpettro + 22; y < topSpettro + altezzaSpettro - 18; y += 8) {
             DrawLine(w / 2, y, w / 2, y + 4, Color{55, 72, 90, 255});
@@ -910,7 +934,6 @@ int main() {
         const char* titSpettro = "PANORAMA STEREO & OCCORRENZE ARMONICHE (VOCE 1 / VOCE 2)";
         DrawText(titSpettro, (w - MeasureText(titSpettro, 11)) / 2, topSpettro + 6, 11, Color{140, 165, 190, 255});
 
-        // Etichette VOCE 1 (sopra la linea zero) e VOCE 2 (sotto la linea zero)
         DrawText("VOCE 1", 12, zeroY - 18, 11, Color{100, 220, 170, 255});
         DrawText("VOCE 2", 12, zeroY + 6, 11, Color{130, 200, 255, 255});
 
@@ -932,15 +955,12 @@ int main() {
                 int centerX = margineX + (int)std::round(normPan * areaUtileX);
                 double ratioOcc = count / (double)maxOcc;
 
-                // --- VOCE 1 (cresce verso l'ALTO da zeroY) ---
                 double freq1 = c * vBase[0];
                 int fullH1 = (int)std::round(ratioOcc * maxBarHalfH);
                 int barH1 = (int)std::round(fullH1 * vEnv[0]);
 
                 Color col1 = calcolaColoreDaFrequenza(freq1, 200);
-
                 Color bord1 = calcolaColoreDaFrequenza(freq1, 255);
-                // Sagoma massima tratteggiata/sottile di riferimento
                 DrawRectangleLines(centerX - barWidth / 2, zeroY - fullH1, barWidth, fullH1, Color{bord1.r, bord1.g, bord1.b, 33});
                 if (barH1 > 0) {
                     Rectangle r1 = {(float)(centerX - barWidth / 2), (float)(zeroY - barH1), (float)barWidth, (float)barH1};
@@ -948,14 +968,12 @@ int main() {
                     DrawRectangleRoundedLines(r1, 0.2f, 6, 1.5f, bord1);
                 }
 
-                // --- VOCE 2 (cresce verso il BASSO da zeroY) ---
                 if (vUsed[1]) {
                     double freq2 = c * vBase[1];
                     int fullH2 = (int)std::round(ratioOcc * maxBarHalfH);
                     int barH2 = (int)std::round(fullH2 * vEnv[1]);
 
                     Color col2 = calcolaColoreDaFrequenza(freq2, 200);
-
                     Color bord2 = calcolaColoreDaFrequenza(freq2, 255);
                     DrawRectangleLines(centerX - barWidth / 2, zeroY + 1, barWidth, fullH2, Color{bord2.r, bord2.g, bord2.b, 55});
                     if (barH2 > 0) {
@@ -970,7 +988,6 @@ int main() {
                     }
                 }
 
-                // Cifra sulla linea dello zero + Frequenza Voce 1 in cima
                 VecChar lblC(8, 0);
                 std::snprintf(lblC.data(), lblC.size(), "%d", c);
                 int cW = MeasureText(lblC.data(), 13);
@@ -999,7 +1016,6 @@ int main() {
         int boxH = 34;
         int curX = 16;
 
-        // 1. SEQUENZA ARMONICI
         DrawText("SEQUENZA ARMONICI", curX, labelY, 11, colLabelTop);
         Rectangle rectSeq = {(float)curX, (float)boxY, 175, (float)boxH};
         DrawRectangleRec(rectSeq, activeTextBox == 1 ? Color{40, 50, 65, 255} : Color{18, 22, 28, 255});
@@ -1008,7 +1024,6 @@ int main() {
         if (CheckCollisionPointRec(GetMousePosition(), rectSeq) && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) activeTextBox = 1;
         curX += 188;
 
-        // 2. FREQ. (Hz) CIFRA 1
         DrawText("FREQ. (Hz) CIFRA 1", curX, labelY, 11, Color{100, 220, 170, 255});
         Rectangle rectBase = {(float)curX, (float)boxY, 110, (float)boxH};
         DrawRectangleRec(rectBase, activeTextBox == 2 ? Color{40, 50, 65, 255} : Color{18, 22, 28, 255});
@@ -1017,7 +1032,6 @@ int main() {
         if (CheckCollisionPointRec(GetMousePosition(), rectBase) && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) activeTextBox = 2;
         curX += 122;
 
-        // 3. GRUPPO: NOTE riferite a TEMPERAMENTO (V1 sopra / V2 sotto)
         int grpNotaW = 286;
         Rectangle rectGrpNota = {(float)curX - 6, 8, (float)grpNotaW, (float)topBarH - 16};
         DrawRectangleRounded(rectGrpNota, 0.12f, 6, colGroupBg);
@@ -1040,7 +1054,6 @@ int main() {
         }
         curX += grpNotaW + 10;
 
-        // 4. GRUPPO: DIAPASON
         int grpDiapW = 162;
         Rectangle rectGrpDiap = {(float)curX - 6, 8, (float)grpDiapW, (float)topBarH - 16};
         DrawRectangleRounded(rectGrpDiap, 0.12f, 6, colGroupBg);
@@ -1073,7 +1086,6 @@ int main() {
 
         curX += grpDiapW + 10;
 
-        // 5. PULSANTI HOLD 1 & HOLD 2
         bool isHold1 = hold1Attivo.load();
         bool isHold2 = hold2Attivo.load();
         Color h1Col = isHold1 ? Color{35, 130, 80, 255} : Color{55, 68, 85, 255};
@@ -1098,13 +1110,11 @@ int main() {
         }
         curX += 122;
 
-        // 6. GRUPPO INVILUPPO: ATTACCO (0-10s) & RILASCIO (0-10s)
         int grpEnvW = 294;
         Rectangle rectGrpEnv = {(float)curX - 6, 8, (float)grpEnvW, (float)topBarH - 16};
         DrawRectangleRounded(rectGrpEnv, 0.12f, 6, colGroupBg);
         DrawRectangleRoundedLines(rectGrpEnv, 0.12f, 6, 1.0f, colGroupBorder);
 
-        // ATTACCO
         DrawText("ATTACCO", curX + 2, 12, 11, colLabelTop);
         DrawText("(0-10s)", curX + 10, 24, 9, Color{130, 155, 180, 255});
 
@@ -1129,7 +1139,6 @@ int main() {
 
         curX += 146;
 
-        // RILASCIO
         DrawText("RILASCIO", curX + 2, 12, 11, colLabelTop);
         DrawText("(0-10s)", curX + 10, 24, 9, Color{130, 155, 180, 255});
 
