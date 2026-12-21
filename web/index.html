@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NumSound Web — v. 1.1 - (c)2026 Federico Tubaro</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="top-bar">
+        <div class="control-group">
+            <label for="input-seq">SEQUENZA ARMONICI</label>
+            <input type="text" id="input-seq" maxlength="64" placeholder="es. 12345" autocomplete="off">
+        </div>
+
+        <div class="control-group">
+            <label for="input-base" class="accent-green">FREQ. (Hz) CIFRA 1</label>
+            <input type="text" id="input-base" value="64" maxlength="12" autocomplete="off">
+        </div>
+
+        <div class="panel-box">
+            <div class="panel-title">NOTE riferite a TEMPERAMENTO</div>
+            <div class="panel-row">
+                <div class="notes-display">
+                    <div id="note-v1" class="accent-green">V1: DO1 (64.0 Hz)</div>
+                    <div id="note-v2" class="accent-blue">V2: --</div>
+                </div>
+                <button id="btn-temp" class="btn-amber">Pitagorico</button>
+            </div>
+        </div>
+
+        <div class="panel-box">
+            <div class="panel-title accent-blue">DIAPASON</div>
+            <div class="panel-row">
+                <div class="sub-col">
+                    <span class="sub-label">NOME NOTA</span>
+                    <button id="btn-ref-note" class="btn-blue">DO3</button>
+                </div>
+                <div class="sub-col">
+                    <span class="sub-label">FREQ.(Hz)</span>
+                    <input type="text" id="input-ref-hz" value="256" maxlength="8" autocomplete="off">
+                </div>
+            </div>
+        </div>
+
+        <div class="control-group">
+            <label>HOLD VOCI</label>
+            <div class="panel-row">
+                <button id="btn-hold1" class="btn-toggle">H1:OFF</button>
+                <button id="btn-hold2" class="btn-toggle">H2:OFF</button>
+            </div>
+        </div>
+
+        <div class="panel-box">
+            <div class="panel-row">
+                <div class="sub-col">
+                    <span class="sub-label">ATTACCO (0-10s)</span>
+                    <div class="slider-pair">
+                        <input type="range" id="sld-att" min="0" max="10" step="0.1" value="0.1">
+                        <input type="text" id="input-att" value="0.1" maxlength="5">
+                    </div>
+                </div>
+                <div class="sub-col">
+                    <span class="sub-label">RILASCIO (0-10s)</span>
+                    <div class="slider-pair">
+                        <input type="range" id="sld-rel" min="0" max="10" step="0.1" value="0.3">
+                        <input type="text" id="input-rel" value="0.3" maxlength="5">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="canvas-container">
+        <canvas id="visualizer"></canvas>
+        <div id="error-toast" class="error-toast hidden"></div>
+    </main>
+
+    <footer class="bottom-bar">
+        <button id="btn-singles" class="btn-std">Singole: ON</button>
+        <button id="btn-trigger" class="btn-std">Trigger: ON</button>
+        <button id="btn-wave" class="btn-green-text">Sinusoide</button>
+
+        <div class="slider-inline">
+            <span id="lbl-phase">Fase: 0°</span>
+            <input type="range" id="sld-phase" min="0" max="360" step="1" value="0">
+            <button id="btn-sync" class="btn-std">Sync 0°</button>
+        </div>
+
+        <div class="slider-inline">
+            <span id="lbl-lp">LP: 16000 Hz</span>
+            <input type="range" id="sld-lp" min="0" max="1000" step="1" value="1000" class="slider-amber">
+        </div>
+    </footer>
+
+    <script type="module" src="js/main.js"></script>
+</body>
+</html>
